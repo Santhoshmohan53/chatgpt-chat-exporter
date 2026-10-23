@@ -1,0 +1,24 @@
+# Byte-compiled / optimized files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Output directories & backups
+test_output_vault/
+verified_vault/
+*.bak
+
+# Exported user artifacts & dumps
+chatgpt_conversations_dump*.json
+_export_manifest.json
+_export_summary.md
+
+# OS specific files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment / IDE
+.vscode/
+.idea/
+*.swp

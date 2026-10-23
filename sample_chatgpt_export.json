@@ -1,0 +1,201 @@
+[
+  {
+    "id": "c1a2b3c4-0001-4000-8000-000000000001",
+    "title": "Quantum Computing & Shor's Algorithm",
+    "create_time": 1711000000,
+    "update_time": 1711000500,
+    "current_node": "node-4",
+    "mapping": {
+      "node-root": {
+        "id": "node-root",
+        "parent": null,
+        "children": ["node-1"],
+        "message": null
+      },
+      "node-1": {
+        "id": "node-1",
+        "parent": "node-root",
+        "children": ["node-2"],
+        "message": {
+          "id": "msg-1",
+          "author": { "role": "user" },
+          "create_time": 1711000000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Can you explain Shor's algorithm and provide a simple Python simulation?"]
+          }
+        }
+      },
+      "node-2": {
+        "id": "node-2",
+        "parent": "node-1",
+        "children": ["node-3"],
+        "message": {
+          "id": "msg-2",
+          "author": { "role": "assistant" },
+          "create_time": 1711000030,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Shor's algorithm is a polynomial-time quantum algorithm for integer factorization.\n\nHere is a simple classical toy demonstration of the order-finding principle:\n\n```python\nimport math\n\ndef order_finding(a, N):\n    r = 1\n    while pow(a, r, N) != 1:\n        r += 1\n    return r\n\nprint('Period r:', order_finding(7, 15))\n```"
+            ]
+          },
+          "metadata": { "model_slug": "gpt-4o" }
+        }
+      },
+      "node-3": {
+        "id": "node-3",
+        "parent": "node-2",
+        "children": ["node-4"],
+        "message": {
+          "id": "msg-3",
+          "author": { "role": "user" },
+          "create_time": 1711000100,
+          "content": {
+            "content_type": "text",
+            "parts": ["What is the complexity compared to the best classical algorithm?"]
+          }
+        }
+      },
+      "node-4": {
+        "id": "node-4",
+        "parent": "node-3",
+        "children": [],
+        "message": {
+          "id": "msg-4",
+          "author": { "role": "assistant" },
+          "create_time": 1711000120,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Classical General Number Field Sieve (GNFS) has sub-exponential time:\n\n$$O\\left(\\exp\\left(c \\sqrt[3]{n (\\log n)^2}\\right)\\right)$$\n\nWhile Shor's algorithm runs in polynomial time:\n\n$$O((\\log N)^2 (\\log \\log N) (\\log \\log \\log N))$$"
+            ]
+          },
+          "metadata": { "model_slug": "gpt-4o" }
+        }
+      }
+    }
+  },
+  {
+    "id": "c1a2b3c4-0002-4000-8000-000000000002",
+    "title": "Data Analysis & Python Tool Execution",
+    "create_time": 1711100000,
+    "update_time": 1711100300,
+    "current_node": "tool-node-3",
+    "mapping": {
+      "t-root": {
+        "id": "t-root",
+        "parent": null,
+        "children": ["t-1"],
+        "message": null
+      },
+      "t-1": {
+        "id": "t-1",
+        "parent": "t-root",
+        "children": ["t-2"],
+        "message": {
+          "id": "t-msg-1",
+          "author": { "role": "user" },
+          "create_time": 1711100000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Calculate the standard deviation of these numbers: 14, 23, 45, 67, 89, 92."]
+          }
+        }
+      },
+      "t-2": {
+        "id": "t-2",
+        "parent": "t-1",
+        "children": ["t-tool"],
+        "message": {
+          "id": "t-msg-2",
+          "author": { "role": "assistant" },
+          "create_time": 1711100010,
+          "content": {
+            "content_type": "text",
+            "parts": ["Let me compute that using Python."]
+          },
+          "metadata": {
+            "model_slug": "gpt-4o",
+            "aggregate_result": {
+              "code": "import numpy as np\ndata = [14, 23, 45, 67, 89, 92]\nstd_dev = np.std(data, ddof=1)\nprint(f'{std_dev:.4f}')"
+            }
+          }
+        }
+      },
+      "t-tool": {
+        "id": "t-tool",
+        "parent": "t-2",
+        "children": ["tool-node-3"],
+        "message": {
+          "id": "t-msg-tool",
+          "author": { "role": "tool", "name": "python" },
+          "create_time": 1711100015,
+          "content": {
+            "content_type": "execution_output",
+            "parts": ["32.2283\n"]
+          }
+        }
+      },
+      "tool-node-3": {
+        "id": "tool-node-3",
+        "parent": "t-tool",
+        "children": [],
+        "message": {
+          "id": "t-msg-3",
+          "author": { "role": "assistant" },
+          "create_time": 1711100020,
+          "content": {
+            "content_type": "text",
+            "parts": ["The sample standard deviation is **32.2283**."]
+          },
+          "metadata": { "model_slug": "gpt-4o" }
+        }
+      }
+    }
+  },
+  {
+    "id": "c1a2b3c4-0003-4000-8000-000000000003",
+    "title": "Special Characters: <Tag> \"Quote\" / Slash *Asterisk* | Pipe",
+    "create_time": 1711200000,
+    "update_time": 1711200200,
+    "current_node": "spec-2",
+    "mapping": {
+      "spec-root": {
+        "id": "spec-root",
+        "parent": null,
+        "children": ["spec-1"],
+        "message": null
+      },
+      "spec-1": {
+        "id": "spec-1",
+        "parent": "spec-root",
+        "children": ["spec-2"],
+        "message": {
+          "id": "spec-msg-1",
+          "author": { "role": "user" },
+          "create_time": 1711200000,
+          "content": {
+            "content_type": "text",
+            "parts": ["Test title with invalid Windows filename characters."]
+          }
+        }
+      },
+      "spec-2": {
+        "id": "spec-2",
+        "parent": "spec-1",
+        "children": [],
+        "message": {
+          "id": "spec-msg-2",
+          "author": { "role": "assistant" },
+          "create_time": 1711200020,
+          "content": {
+            "content_type": "text",
+            "parts": ["All invalid characters should be sanitized cleanly!"]
+          },
+          "metadata": { "model_slug": "gpt-4o" }
+        }
+      }
+    }
+  }
+]
