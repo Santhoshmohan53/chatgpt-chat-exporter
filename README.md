@@ -1,20 +1,18 @@
-# ChatGPT to Obsidian Exporter
+# ChatGPT to Obsidian Exporter & Web Downloader
 
-A reliable, local, privacy-preserving toolset designed to export your ChatGPT conversation history into clean, beautifully structured Markdown files tailored for an **Obsidian** vault on Windows 11.
+A reliable, local, privacy-preserving toolset designed to export your ChatGPT conversation history into clean, beautifully structured Markdown files tailored for an **Obsidian** vault and your **Windows Desktop**.
 
 ---
 
-## 🔍 Investigation Findings & Why Direct GET Returned 404
+## 🚀 Key Upgrades in this Release
 
-When you previously inspected Chrome DevTools and attempted:
-- `GET /backend-api/conversations`: This succeeded because it lists thread summaries.
-- `GET /backend-api/conversation/{id}` directly in a new tab: **Returned 404**.
-
-### The Explanation:
-1. **Header Requirement:** ChatGPT's single-conversation endpoint requires an `Authorization: Bearer <accessToken>` header on all requests.
-2. **Address Bar Limitations:** Navigating directly to a URL via Chrome's address bar sends cookies, but *never* sends the `Authorization: Bearer` header. Cloudflare / ChatGPT masks unauthorized requests as `404 Not Found`.
-3. **Local Active Session:** When you are logged into `https://chatgpt.com`, your browser maintains an active session accessible locally at `https://chatgpt.com/api/auth/session` containing your temporary session `accessToken`.
-4. **Security Guarantee:** By running the extraction in your existing browser session, **you never have to copy, paste, or expose cookies, passwords, or authentication tokens**. Everything stays 100% on your machine.
+1. **Incremental / Delta Sync**: Automatically identifies the most recent export timestamp and chat ID from the last successful run (from `_export_manifest.json` or fallback scan of vault notes).
+2. **Web API Downloader (`--web`)**: Pages through your live ChatGPT conversations (`/backend-api/conversations`), immediately halts pagination upon reaching conversations older than your high-water mark, and downloads only new or updated chats.
+3. **Desktop & Vault Dual-Save**:
+   - Saves individual new chats directly onto the Desktop (`ChatGPT-<title>-<YYYYMMDD-HHMM>.md`) containing Number, Date, Time, Chat ID, Conversation ID, Title, User Input (`## Prompt:`), and AI Response (`## Response:`).
+   - Mirrors and uploads the entire collection into your Obsidian Vault (`09 - ChatGPT Conversations`) with complete YAML frontmatter.
+4. **Interactive Dashboard**: Automatically initializes or refreshes `ChatGPT Dashboard.md` with Dataview queries.
+5. **Zero External Dependencies**: Pure Python 3.10+ standard library.
 
 ---
 
@@ -22,73 +20,99 @@ When you previously inspected Chrome DevTools and attempted:
 
 ```
 chatgpt_obsidian_exporter/
-├── chatgpt_extractor_console.js   # In-browser extractor (runs in Chrome DevTools Console)
-├── export_to_obsidian.py          # Python CLI processor (converts JSON/ZIP to Obsidian Markdown)
-├── test_exporter.py               # Automated unit tests for ordering, filenames & resume
-├── sample_chatgpt_export.json     # Test fixture with code blocks, math & tools
+├── chatgpt_extractor_console.js   # In-browser extractor (Chrome DevTools Console)
+├── export_to_obsidian.py          # Python downloader & exporter CLI
+├── test_exporter.py               # Automated unit tests (11 passing tests)
+├── sample_chatgpt_export.json     # Test fixture
 └── README.md                      # Complete guide & documentation
 ```
 
 ---
 
-## 🚀 Quick Start: Method 1 (Direct In-Browser Save to Obsidian)
+## 🐍 Usage: Incremental Live Web Download
 
-This is the fastest, simplest method. It writes `.md` files directly into your Obsidian Vault with a single click.
-
-1. Open **Google Chrome** and ensure you are logged into [https://chatgpt.com](https://chatgpt.com).
-2. Press `F12` (or `Ctrl + Shift + I`) to open **Developer Tools**, then switch to the **Console** tab.
-3. Open [`chatgpt_extractor_console.js`](chatgpt_extractor_console.js), copy the entire code, paste it into the Console, and press `Enter`.
-4. An **Obsidian History Exporter** HUD will appear in the bottom-right corner of your ChatGPT page:
-   - **Step 1 (Verify first):** Click **🧪 Test Batch (5 Chats)**.
-   - A Windows folder picker dialog will appear: select your target **Obsidian Vault folder** (e.g. `C:\Users\<YourUsername>\Documents\My Vault\ChatGPT` or your Obsidian folder).
-   - The script will fetch the first 5 conversations, format them with Obsidian frontmatter, and save `.md` files directly into your folder.
-   - Open Obsidian, inspect the 5 exported files, and verify message order, timestamps, and code blocks.
-   - **Step 2 (Full Export):** Click **📦 Full Export (All)** to export your entire history across all pages.
-
----
-
-## 🐍 Method 2: Python Exporter (Using JSON Dump or Official Export)
-
-If you prefer to export a raw JSON dump or when your official ChatGPT data export arrives:
-
-### 1. Generate the JSON Dump
-- In the in-browser HUD (Method 1), select **Download complete JSON dump** and click **Test Batch** or **Full Export**.
-- It will download `chatgpt_conversations_dump.json` to your `Downloads` folder.
-- *(Alternatively, if OpenAI's official data export email arrives, you can use the official ZIP file directly).*
-
-### 2. Run the Exporter
-Open PowerShell in the `chatgpt_obsidian_exporter` directory and run:
+To download only conversations created or updated since your last export:
 
 ```powershell
-# Run a verification test batch (first 5 conversations)
-python export_to_obsidian.py -i "$HOME\Downloads\chatgpt_conversations_dump.json" -d "C:\Path\To\Your\Obsidian\Vault" --test
+# 1. (Optional) Set your Bearer token as an environment variable
+$env:CHATGPT_ACCESS_TOKEN = "your_bearer_token_here"
 
-# Run the complete export
-python export_to_obsidian.py -i "$HOME\Downloads\chatgpt_conversations_dump.json" -d "C:\Path\To\Your\Obsidian\Vault"
+# 2. Run the incremental download
+python export_to_obsidian.py --web
+
+# Or pass the token directly:
+python export_to_obsidian.py --web --token "your_bearer_token"
+
+# Test batch (download only first 5 recent chats):
+python export_to_obsidian.py --web --test --test-count 5
 ```
 
-If you omit the arguments, `python export_to_obsidian.py` will interactively prompt you for the file and folder paths.
+> **How to get your Bearer token in 3 seconds:**
+> 1. Log into [chatgpt.com](https://chatgpt.com).
+> 2. Press `F12` (or `Ctrl + Shift + I`) and switch to the **Console** tab.
+> 3. Paste and run:
+>    ```javascript
+>    (await (await fetch('/api/auth/session')).json()).accessToken
+>    ```
+> 4. Copy the output string and supply it to the script.
 
 ---
 
-## ✨ Features & Edge Cases Handled
+## 📦 Usage: Offline JSON / ZIP File Export
 
-- **Obsidian YAML Frontmatter**: Every file includes title, conversation ID, creation/update timestamps, tags (`#chatgpt-export`), and the model used (e.g. `gpt-4o`).
-- **DAG Tree Traversal**: Follows the conversation tree backwards from `current_node` to ensure messages are rendered in exact chronological order without missing branches or duplicate turns.
-- **Windows Safe Filenames**: Strips illegal characters (`< > : " / \ | ? *`), normalizes spacing, guards against DOS reserved names (`CON`, `PRN`, `NUL`), and truncates long titles to prevent `MAX_PATH` errors.
-- **Deduplication**: Appends `(1)`, `(2)`, etc. if multiple chats share the exact same title.
-- **Resumable**: Saves `_export_manifest.json` in your destination folder. Re-running the script automatically skips previously exported files.
-- **Safe Overwriting**: By default, existing files are preserved. If `--force` is used, backups are created with `.bak` extensions unless `--no-backup` is specified.
-- **Tools & Multimodal**: Preserves Python code blocks, code interpreter inputs/outputs, web browsing quotes, and attached image references.
-- **Summary Report**: Writes `_export_summary.md` in the destination folder summarizing total exported, skipped, and failed items with wikilinks (`[[Chat Title]]`).
+If exporting from a downloaded `chatgpt_conversations_dump.json` or OpenAI's official export ZIP:
+
+```powershell
+# Incremental export from JSON file
+python export_to_obsidian.py -i "$HOME\Downloads\chatgpt_conversations_dump.json"
+
+# Force re-export of all conversations:
+python export_to_obsidian.py -i "$HOME\Downloads\chatgpt_conversations_dump.json" --force-full-scan
+```
+
+---
+
+## 📱 Obsidian Setup Guide (Post-Import)
+
+After running the script, install these plugins for the best experience:
+
+### Essential Plugins
+
+| Plugin | Why | Install |
+|--------|-----|---------|
+| **Dataview** | Powers the dashboard queries in `ChatGPT Dashboard.md` | Community plugins → search "Dataview" |
+| **Tag Wrangler** | Rename/merge tags across all imported notes | Community plugins → search "Tag Wrangler" |
+| **Graph Analysis** | Visualise connections between your notes | Community plugins → search "Graph Analysis" |
+| **Quick Switcher++** | Fast navigation across 1000+ new notes | Community plugins → search "Quick Switcher++" |
+
+### Recommended Settings After Import
+
+#### 1. Dataview Configuration
+- Navigate to **Settings** → **Dataview**.
+- Enable **Enable JavaScript Queries** (`DataviewJS`).
+- Enable **Enable Inline Queries**.
+- Set **Date Format** to `yyyy-MM-dd`.
+- Open `ChatGPT Dashboard.md` inside your vault to view live aggregate statistics, recent conversations, models used, and category breakdowns.
+
+#### 2. Editor & Appearance
+- Navigate to **Settings** → **Editor**.
+- Enable **Show frontmatter** so conversation metadata (date, time, model, URL, conversation ID) remains visible in preview mode.
+- Turn off **Strict line breaks** to ensure code blocks and formatted AI responses render naturally.
+
+#### 3. Graph View & Graph Analysis
+- In **Graph View**, filter notes using `-#chatgpt-export` if you prefer to keep your main knowledge graph uncluttered by AI conversation threads.
+- Alternatively, assign a distinct color group (e.g. green or cyan) to `#chatgpt-export` to visualize conversation clusters and topic bridges.
+- Set **Link Distance** to `150` and **Repel Strength** to `10` for optimal readability.
+
+#### 4. Quick Switcher++
+- Set hotkey `Ctrl + O` (Windows) to open **Quick Switcher++: Open**.
+- Enable **Show Headings** and **Show Symbols** in Quick Switcher++ settings for instant leaping into specific `## Prompt:` or `## Response:` blocks.
 
 ---
 
 ## 🧪 Automated Test Suite
 
-To verify the parser, tree traversal, filename sanitization, and resume logic locally:
-
 ```powershell
-python test_exporter.py
+python -m unittest discover -s . -p "test_*.py"
 ```
-*(All 6 unit tests pass out of the box).*
+*(All 11 automated unit and integration tests pass).*

@@ -33,8 +33,13 @@ from export_to_obsidian import (
     traverse_conversation_tree,
     conversation_to_markdown,
     export_conversations,
-    load_conversations_from_source
+    load_conversations_from_source,
+    identify_last_successful_run,
+    filter_conversations_since,
+    generate_dashboard_file,
+    fetch_incremental_conversations_from_web
 )
+from unittest.mock import patch, MagicMock
 
 
 def create_mock_conversation(
@@ -247,6 +252,172 @@ class TestChatGPTExporter(unittest.TestCase):
         # Only 3 markdown files + manifest + summary
         md_files = list(self.test_dir.glob("Chat *.md"))
         self.assertEqual(len(md_files), 3)
+
+    def test_identify_last_successful_run_from_manifest(self):
+        # Create a mock manifest
+        manifest_path = self.test_dir / "_export_manifest.json"
+        manifest_data = {
+            "exported_ids": ["chat_001", "chat_002"],
+            "last_export_timestamp": 1729680000.0,
+            "last_chat_id": "chat_002",
+            "files": {"chat_001": "Chat 1.md", "chat_002": "Chat 2.md"}
+        }
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(manifest_data, f)
+
+        latest_ts, latest_id, exported_ids, _ = identify_last_successful_run([manifest_path])
+        self.assertEqual(latest_ts, 1729680000.0)
+        self.assertEqual(latest_id, "chat_002")
+        self.assertIn("chat_001", exported_ids)
+        self.assertIn("chat_002", exported_ids)
+
+    def test_identify_last_successful_run_fallback_scan(self):
+        # Create mock notes with frontmatter in test_dir
+        note1 = self.test_dir / "Note1.md"
+        note1.write_text(
+            '---\ntitle: "Note 1"\nconversation_id: "id_alpha"\nupdated: 2026-10-25T10:00:00Z\n---\n# Note 1\n',
+            encoding="utf-8"
+        )
+        note2 = self.test_dir / "ChatGPT-Note Two-20261028-1430.md"
+        note2.write_text(
+            '---\ntitle: "Note 2"\nconversation_id: "id_beta"\nupdated: 2026-10-28T14:30:00Z\n---\n# Note 2\n',
+            encoding="utf-8"
+        )
+
+        latest_ts, latest_id, exported_ids, _ = identify_last_successful_run(
+            manifest_paths=[],
+            vault_dir=self.test_dir
+        )
+        self.assertIsNotNone(latest_ts)
+        self.assertEqual(latest_id, "id_beta")
+        self.assertIn("id_alpha", exported_ids)
+        self.assertIn("id_beta", exported_ids)
+
+    def test_filter_conversations_since(self):
+        cutoff_ts = 1720000000.0
+        c_old = {"id": "c_old", "title": "Old", "update_time": 1710000000.0}
+        c_cutoff = {"id": "c_cut", "title": "Cutoff", "update_time": 1720000000.0}
+        c_new1 = {"id": "c_new1", "title": "New 1", "update_time": 1730000000.0}
+        c_new2 = {"id": "c_new2", "title": "New 2", "update_time": 1740000000.0}
+
+        convs = [c_old, c_cutoff, c_new1, c_new2]
+        filtered = filter_conversations_since(convs, since_timestamp=cutoff_ts)
+        self.assertEqual(len(filtered), 2)
+        self.assertEqual([c["id"] for c in filtered], ["c_new1", "c_new2"])
+
+        # Also test with since_id
+        filtered_by_id = filter_conversations_since(convs, since_id="c_new1")
+        self.assertNotIn("c_new1", [c["id"] for c in filtered_by_id])
+
+    def test_dual_export_desktop_and_vault(self):
+        desktop_dir = self.test_dir / "Desktop"
+        vault_dir = self.test_dir / "Vault"
+        desktop_dir.mkdir()
+        vault_dir.mkdir()
+
+        conv = create_mock_conversation(
+            "conv_dual_999",
+            "Dual Export Test",
+            [
+                ("user", "Hello dual export", {}),
+                ("assistant", "Greetings from the assistant", {"metadata": {"model_slug": "gpt-4o"}})
+            ]
+        )
+        conv["create_time"] = 1729680000
+        conv["update_time"] = 1729680500
+
+        stats = export_conversations(
+            conversations=[conv],
+            output_dir=vault_dir,
+            desktop_dir=desktop_dir,
+            vault_dir=vault_dir,
+            test_mode=False
+        )
+
+        self.assertEqual(stats["exported"], 1)
+
+        # Check vault file
+        vault_files = list(vault_dir.glob("Dual Export Test.md"))
+        self.assertEqual(len(vault_files), 1)
+        vault_text = vault_files[0].read_text(encoding="utf-8")
+        self.assertIn('conversation_id: "conv_dual_999"', vault_text)
+        self.assertIn('**Number:** 1', vault_text)
+        self.assertIn('**Date:**', vault_text)
+        self.assertIn('**Time:**', vault_text)
+        self.assertIn('## Prompt:', vault_text)
+        self.assertIn('## Response:', vault_text)
+
+        # Check desktop file (ChatGPT-{title}-{slug}.md)
+        desktop_files = list(desktop_dir.glob("ChatGPT-Dual Export Test-*.md"))
+        self.assertEqual(len(desktop_files), 1)
+        desktop_text = desktop_files[0].read_text(encoding="utf-8")
+        self.assertIn('Chat ID:', desktop_text)
+        self.assertIn('User Input:', desktop_text) if 'User Input:' in desktop_text else self.assertIn('## Prompt:', desktop_text)
+        self.assertIn('## Response:', desktop_text)
+
+        # Check dashboard generated in vault
+        dashboard_file = vault_dir / "ChatGPT Dashboard.md"
+        self.assertTrue(dashboard_file.exists())
+        self.assertIn("dataview", dashboard_file.read_text(encoding="utf-8").lower())
+
+    @patch("urllib.request.urlopen")
+    def test_web_fetch_incremental_pagination_break(self, mock_urlopen):
+        # Mock responses: 1st call is conversations list, 2nd call is conversation detail
+        list_response_data = {
+            "items": [
+                {"id": "conv_web_new", "title": "New Web Chat", "update_time": 1730000000.0},
+                {"id": "conv_web_old", "title": "Old Web Chat", "update_time": 1710000000.0}
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+        }
+        detail_response_data = {
+            "id": "conv_web_new",
+            "title": "New Web Chat",
+            "create_time": 1730000000.0,
+            "update_time": 1730000000.0,
+            "mapping": {
+                "root": {"id": "root", "parent": None, "children": ["msg_1"], "message": None},
+                "msg_1": {
+                    "id": "msg_1",
+                    "parent": "root",
+                    "children": [],
+                    "message": {
+                        "author": {"role": "user"},
+                        "content": {"content_type": "text", "parts": ["Hi web"]},
+                        "create_time": 1730000000.0
+                    }
+                }
+            },
+            "current_node": "msg_1"
+        }
+
+        def mock_side_effect(req, timeout=30):
+            url = req.full_url
+            mock_resp = MagicMock()
+            mock_resp.status = 200
+            if "conversations?" in url:
+                mock_resp.read.return_value = json.dumps(list_response_data).encode("utf-8")
+            elif "conversation/" in url:
+                mock_resp.read.return_value = json.dumps(detail_response_data).encode("utf-8")
+            # Context manager support
+            mock_resp.__enter__.return_value = mock_resp
+            mock_resp.__exit__.return_value = False
+            return mock_resp
+
+        mock_urlopen.side_effect = mock_side_effect
+
+        # Since timestamp is set to 1720000000.0:
+        # conv_web_new (1730000000.0) is > 1720000000.0 (kept)
+        # conv_web_old (1710000000.0) is <= 1720000000.0 (triggers pagination break)
+        results = fetch_incremental_conversations_from_web(
+            token="test_bearer_token",
+            since_timestamp=1720000000.0
+        )
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], "conv_web_new")
 
 
 if __name__ == "__main__":
