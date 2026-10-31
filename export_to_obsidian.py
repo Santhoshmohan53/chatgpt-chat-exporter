@@ -342,30 +342,40 @@ def identify_last_successful_run(
     scan_dirs = []
     if vault_dir and vault_dir.exists():
         scan_dirs.append(vault_dir)
+        # If vault_dir is a subfolder, also check parent vault root
+        if vault_dir.parent and vault_dir.parent.exists() and "vault" in vault_dir.parent.name.lower():
+            scan_dirs.append(vault_dir.parent)
     if desktop_dir and desktop_dir.exists():
         scan_dirs.append(desktop_dir)
         
     for sdir in scan_dirs:
         try:
-            for md_file in sdir.glob("*.md"):
-                if md_file.name.startswith("_") or md_file.name == "ChatGPT Dashboard.md":
+            # Use rglob if parent vault or desktop root, glob if specific export folder
+            is_deep = sdir == desktop_dir or (vault_dir and sdir == vault_dir.parent)
+            md_generator = sdir.rglob("*.md") if is_deep else sdir.glob("*.md")
+            
+            for md_file in md_generator:
+                if md_file.name.startswith("_") or md_file.name in ("ChatGPT Master Index.md", "ChatGPT Dashboard.md"):
                     continue
                 try:
-                    # Read header portion for speed and context hygiene
                     with open(md_file, "r", encoding="utf-8", errors="replace") as f:
-                        header = "".join([f.readline() for _ in range(35)])
+                        header = "".join([f.readline() for _ in range(40)])
                         
                     # Extract conversation ID
                     cid_match = re.search(r'(?:conversation_id|chat_id):\s*["\']?([a-zA-Z0-9_\-]+)["\']?', header, re.IGNORECASE)
                     if not cid_match:
                         cid_match = re.search(r'chatgpt\.com/c/([a-zA-Z0-9_\-]+)', header, re.IGNORECASE)
                     cid = cid_match.group(1) if cid_match else None
+                    
+                    if not cid and "chatgpt" not in header.lower() and not md_file.name.startswith("ChatGPT"):
+                        continue
+                        
                     if cid:
                         exported_ids.add(cid)
                         
                     # Extract timestamp from frontmatter or body
                     file_ts = None
-                    ts_match = re.search(r'(?:updated|created):\s*["\']?([0-9T:\-\.Z\s]+)["\']?', header, re.IGNORECASE)
+                    ts_match = re.search(r'\nupdated:\s*["\']?([0-9T:\-\.Z\s]+)["\']?', header, re.IGNORECASE)
                     if ts_match:
                         file_ts = parse_timestamp(ts_match.group(1))
                         
@@ -373,6 +383,11 @@ def identify_last_successful_run(
                         body_ts_match = re.search(r'\*\*(?:Updated|Created):\*\*\s*([0-9/\s:]+)', header)
                         if body_ts_match:
                             file_ts = parse_timestamp(body_ts_match.group(1))
+                            
+                    if not file_ts:
+                        ts_match_cr = re.search(r'\ncreated:\s*["\']?([0-9T:\-\.Z\s]+)["\']?', header, re.IGNORECASE)
+                        if ts_match_cr:
+                            file_ts = parse_timestamp(ts_match_cr.group(1))
                             
                     # Try filename timestamp slug (e.g., ChatGPT-...-20261029-1618.md)
                     if not file_ts:
@@ -387,10 +402,11 @@ def identify_last_successful_run(
                             except Exception:
                                 pass
                                 
-                    if file_ts and (latest_ts is None or file_ts > latest_ts):
-                        latest_ts = file_ts
-                        if cid:
-                            latest_id = cid
+                    if file_ts and file_ts > 1000000000:
+                        if latest_ts is None or file_ts > latest_ts:
+                            latest_ts = file_ts
+                            if cid:
+                                latest_id = cid
                 except Exception:
                     continue
         except Exception:

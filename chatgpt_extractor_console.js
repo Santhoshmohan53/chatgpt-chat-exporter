@@ -1,6 +1,6 @@
 /**
- * ChatGPT to Obsidian Browser Extractor
- * =====================================
+ * ChatGPT to Obsidian Browser Extractor & Incremental Sync HUD
+ * ============================================================
  * Run this script in the Chrome DevTools Console (F12) while on https://chatgpt.com.
  * 
  * WHY THIS WORKS:
@@ -11,15 +11,20 @@
  * 
  * FEATURES:
  * 1. Safe in-page floating modal with progress indicators.
- * 2. Phase 3 Test Batch mode (exports first 5 conversations) or Full Export mode.
- * 3. Choice of Direct Save to Obsidian Vault (via File System Access API) or Download JSON Dump.
- * 4. Automatic pagination through all pages of your conversation history.
- * 5. Complete message tree traversal (preserves order, roles, tools, and code blocks).
- * 6. Polite rate limiting & automatic retry with exponential backoff on transient errors.
+ * 2. ⚡ Incremental Sync (auto-stops at previous export high-water mark).
+ * 3. 🧪 Test Batch (5 Chats) and 📦 Full Export (All) modes.
+ * 4. 📋 One-Click Copy Token to instantly run `python export_to_obsidian.py --web`.
+ * 5. Saves each chat separately with Number, Date, Time, Chat ID, Conversation ID, Title,
+ *    User Input (## Prompt:), and AI Response (## Response:).
+ * 6. Choice of Direct Save to local folder (Desktop or Obsidian Vault) or JSON Dump.
  */
 
 (async function () {
     'use strict';
+
+    // Baseline high-water mark identified from prior runs
+    const BASELINE_TIMESTAMP = 1793212453.0; // 2026-10-28 18:34:13 UTC
+    const BASELINE_CHAT_ID = "6ae24009-9f4c-83eb-a82b-1ffa7308f565";
 
     // Remove any previous instance of the UI overlay
     const existing = document.getElementById('chatgpt-obsidian-exporter-hud');
@@ -49,12 +54,12 @@
         position: fixed;
         bottom: 24px;
         right: 24px;
-        width: 440px;
+        width: 460px;
         max-height: 85vh;
         background: #1e1e2e;
         color: #cdd6f4;
         border-radius: 12px;
-        box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+        box-shadow: 0 12px 36px rgba(0,0,0,0.5);
         z-index: 999999;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 13px;
@@ -69,25 +74,35 @@
         <div style="background: #181825; padding: 14px 18px; border-bottom: 1px solid #313244; display: flex; justify-content: space-between; align-items: center;">
             <div style="display: flex; align-items: center; gap: 8px;">
                 <span style="font-size: 18px;">💎</span>
-                <span style="font-weight: 700; font-size: 14px; color: #cdd6f4;">Obsidian History Exporter</span>
+                <span style="font-weight: 700; font-size: 14px; color: #cdd6f4;">ChatGPT Obsidian Exporter</span>
             </div>
             <button id="exporter-close-btn" style="background: transparent; border: none; color: #a6adc8; cursor: pointer; font-size: 16px;">✖</button>
         </div>
         <div style="padding: 16px; overflow-y: auto; flex: 1;">
-            <div style="background: #11111b; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #313244;">
-                <span style="color: #a6e3a1; font-weight: bold;">● Logged in</span>
-                <span style="color: #6c7086; margin-left: 6px;">| Local privacy mode active</span>
+            <div style="background: #11111b; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #313244; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <span style="color: #a6e3a1; font-weight: bold;">● Logged in</span>
+                    <span style="color: #6c7086; margin-left: 6px;">| Local session ready</span>
+                </div>
+                <button id="btn-copy-token" style="padding: 4px 10px; background: #313244; color: #cdd6f4; border: 1px solid #45475a; border-radius: 4px; cursor: pointer; font-size: 11px;">
+                    📋 Copy Token
+                </button>
             </div>
 
             <div style="margin-bottom: 14px;">
-                <label style="display: block; font-weight: 600; margin-bottom: 6px; color: #bac2de;">Export Mode:</label>
-                <div style="display: flex; gap: 8px;">
-                    <button id="btn-test-batch" style="flex: 1; padding: 10px; background: #89b4fa; color: #11111b; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
-                        🧪 Test Batch (5 Chats)
+                <label style="display: block; font-weight: 600; margin-bottom: 6px; color: #bac2de;">Export Action:</label>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <button id="btn-incremental-sync" style="padding: 11px; background: #f9e2af; color: #11111b; font-weight: 700; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;">
+                        ⚡ Incremental Sync (New & Updated Only)
                     </button>
-                    <button id="btn-full-export" style="flex: 1; padding: 10px; background: #a6e3a1; color: #11111b; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
-                        📦 Full Export (All)
-                    </button>
+                    <div style="display: flex; gap: 8px;">
+                        <button id="btn-test-batch" style="flex: 1; padding: 9px; background: #89b4fa; color: #11111b; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
+                            🧪 Test Batch (5)
+                        </button>
+                        <button id="btn-full-export" style="flex: 1; padding: 9px; background: #a6e3a1; color: #11111b; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
+                            📦 Full History (All)
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -96,11 +111,11 @@
                 <div style="display: flex; flex-direction: column; gap: 6px;">
                     <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
                         <input type="radio" name="export-target" value="folder" checked>
-                        <span>Direct save to local folder (Obsidian Vault via Folder Picker)</span>
+                        <span>Direct save to Folder (Desktop or Obsidian Vault)</span>
                     </label>
                     <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
                         <input type="radio" name="export-target" value="json">
-                        <span>Download complete JSON dump (for Python converter)</span>
+                        <span>Download JSON dump (for local Python converter)</span>
                     </label>
                 </div>
             </div>
@@ -116,9 +131,9 @@
             </div>
 
             <div style="margin-top: 10px;">
-                <label style="display: block; font-weight: 600; margin-bottom: 4px; color: #bac2de;">Live Activity Log:</label>
-                <div id="exporter-logs" style="background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 8px 10px; height: 130px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #a6adc8;">
-                    Ready. Click 'Test Batch' to verify or 'Full Export' to begin.
+                <label style="display: block; font-weight: 600; margin-bottom: 4px; color: #bac2de;">Activity Log:</label>
+                <div id="exporter-logs" style="background: #11111b; border: 1px solid #313244; border-radius: 6px; padding: 8px 10px; height: 120px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #a6adc8;">
+                    Ready. Click 'Incremental Sync' to download chats created/updated after last run.
                 </div>
             </div>
         </div>
@@ -143,6 +158,18 @@
 
     document.getElementById('exporter-close-btn').onclick = () => hud.remove();
 
+    // Copy Token Handler
+    document.getElementById('btn-copy-token').onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(token);
+            log("📋 Access token copied to clipboard!", "#a6e3a1");
+            alert("ChatGPT access token copied to clipboard!\nYou can now run: python export_to_obsidian.py --web --token <paste_here>");
+        } catch (e) {
+            log("Failed to copy to clipboard. Token logged in browser console.", "#f9e2af");
+            console.log("ChatGPT Access Token:", token);
+        }
+    };
+
     // Helper: Windows safe filename
     function sanitizeFilename(name, maxLength = 80) {
         if (!name || !name.trim()) return "Untitled Conversation";
@@ -157,16 +184,15 @@
         return clean;
     }
 
-    // Helper: Delay to prevent rate limiting
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-    // Helper: Fetch conversation metadata list with pagination
-    async function fetchAllConversationMetadata(limitPerPage = 50, maxTotal = null) {
+    // Helper: Fetch conversation list with pagination and high-water mark cutoff
+    async function fetchConversationMetadata(limitPerPage = 50, maxTotal = null, sinceTimestamp = null, sinceId = null) {
         let conversations = [];
         let offset = 0;
         let hasMore = true;
 
-        log(`Fetching conversation list...`);
+        log(`Scanning conversation list...`);
         while (hasMore) {
             const url = `/backend-api/conversations?offset=${offset}&limit=${limitPerPage}&order=updated`;
             let res = null;
@@ -197,19 +223,37 @@
 
             const data = await res.json();
             const items = data.items || [];
-            conversations.push(...items);
-            log(`Found ${conversations.length} conversation summaries...`);
+            if (!items.length) break;
 
-            if (maxTotal && conversations.length >= maxTotal) {
-                conversations = conversations.slice(0, maxTotal);
-                break;
+            let halted = false;
+            for (const item of items) {
+                const cTs = item.update_time || item.create_time;
+                if (sinceId && item.id === sinceId) {
+                    log(`Reached last exported Chat ID (${item.id}). Stopping search.`, "#a6e3a1");
+                    halted = true;
+                    break;
+                }
+                if (sinceTimestamp && cTs && cTs <= sinceTimestamp) {
+                    log(`Reached timestamp <= high-water mark (${new Date(cTs * 1000).toISOString()}). Stopping search.`, "#a6e3a1");
+                    halted = true;
+                    break;
+                }
+                conversations.push(item);
+                if (maxTotal && conversations.length >= maxTotal) {
+                    halted = true;
+                    break;
+                }
             }
+
+            if (halted) break;
+
+            log(`Discovered ${conversations.length} conversation summaries...`);
 
             if (items.length < limitPerPage || offset + limitPerPage >= data.total) {
                 hasMore = false;
             } else {
                 offset += limitPerPage;
-                await sleep(500); // polite pause between page queries
+                await sleep(500);
             }
         }
         return conversations;
@@ -242,16 +286,27 @@
         }
     }
 
-    // Helper: Convert conversation mapping to Obsidian Markdown
-    function convertToMarkdown(conv) {
+    // Helper: Convert conversation mapping to Markdown preserving Desktop and Obsidian requirements
+    function convertToMarkdown(conv, number = null) {
         const title = conv.title || "Untitled Conversation";
         const convId = conv.id || conv.conversation_id || "unknown_id";
-        const createTime = conv.create_time ? new Date(conv.create_time * 1000).toISOString() : new Date().toISOString();
-        const updateTime = conv.update_time ? new Date(conv.update_time * 1000).toISOString() : createTime;
+        
+        const createDate = conv.create_time ? new Date(conv.create_time * 1000) : new Date();
+        const updateDate = conv.update_time ? new Date(conv.update_time * 1000) : createDate;
+        const exportDate = new Date();
+
+        const formatDate = d => `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`;
+        const formatTime = d => d.toTimeString().split(' ')[0];
+
+        const dateStr = formatDate(createDate);
+        const timeStr = formatTime(createDate);
+        const createdHuman = `${createDate.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+        const updatedHuman = `${updateDate.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+        const exportedHuman = `${exportDate.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+
         const mapping = conv.mapping || {};
         const currentNode = conv.current_node;
 
-        // Traverse tree backwards from current_node to root
         let messages = [];
         if (currentNode && mapping[currentNode]) {
             let curr = currentNode;
@@ -264,7 +319,6 @@
             }
             messages.reverse();
         } else {
-            // Fallback: root nodes
             const rootIds = Object.keys(mapping).filter(k => !mapping[k].parent);
             const visited = new Set();
             function dfs(nid) {
@@ -285,23 +339,40 @@
         }
 
         const chatgptUrl = convId && convId !== "unknown_id" ? `https://chatgpt.com/c/${convId}` : "";
+        const safeTitle = title.replace(/"/g, '\\"');
 
         const lines = [
             "---",
-            `title: "${title.replace(/"/g, '\\"')}"`,
+            `title: "${safeTitle}"`,
+            number !== null ? `number: ${number}` : "",
+            `date: "${dateStr}"`,
+            `time: "${timeStr}"`,
+            `chat_id: "${convId}"`,
             `conversation_id: "${convId}"`,
             `url: "${chatgptUrl}"`,
-            `created: ${createTime}`,
-            `updated: ${updateTime}`,
+            `created: ${createDate.toISOString()}`,
+            `updated: ${updateDate.toISOString()}`,
             `model: "${model}"`,
             "tags:",
             "  - chatgpt-export",
+            "  - chatgpt/conversation",
             "---",
             "",
             `# ${title}`,
             "",
+            number !== null ? `**Number:** ${number}  ` : "",
+            `**Date:** ${dateStr}  `,
+            `**Time:** ${timeStr}  `,
+            `**Chat ID:** \`${convId}\`  `,
+            `**Conversation ID:** \`${convId}\`  `,
+            `**User:** Anonymous  `,
+            `**Created:** ${dateStr} ${timeStr}  `,
+            `**Updated:** ${formatDate(updateDate)} ${formatTime(updateDate)}  `,
+            `**Exported:** ${formatDate(exportDate)} ${formatTime(exportDate)}  `,
+            chatgptUrl ? `**Link:** [${chatgptUrl}](${chatgptUrl})  ` : "",
+            "",
             "> [!INFO] Conversation Details",
-            `> - **Created**: ${createTime.replace('T', ' ').slice(0, 19)} UTC`,
+            `> - **Created**: ${createdHuman}`,
             `> - **Model**: \`${model}\``,
             chatgptUrl ? `> - **Link**: [${chatgptUrl}](${chatgptUrl})` : "",
             `> - **ID**: \`${convId}\``,
@@ -310,16 +381,12 @@
             ""
         ].filter(Boolean);
 
-        // Helper to clean internal search and citation tags
         function cleanTags(text) {
             if (!text) return "";
-            // Replace <Link url="..." title="..."/> with Markdown link
             let out = text.replace(/<Link\s+[^>]*?url="([^"]+)"[^>]*?title="([^"]+)"[^>]*?\/?>/g, "[$2]($1)");
             out = out.replace(/<Link\s+[^>]*?title="([^"]+)"[^>]*?url="([^"]+)"[^>]*?\/?>/g, "[$1]($2)");
             out = out.replace(/<Link\s+[^>]*?url="([^"]+)"[^>]*?\/?>/g, "<$1>");
-            // Strip <Cite refs={[...]}/>
             out = out.replace(/<Cite\s+refs=\{[^}]*\}\s*\/?>/g, "");
-            // Clean up spacing around punctuation
             out = out.replace(/[ \t]+([.,;:])/, "$1");
             return out.trim();
         }
@@ -330,13 +397,11 @@
             const role = (msg.author && msg.author.role) ? msg.author.role.toLowerCase() : "unknown";
             const timeStr = msg.create_time ? new Date(msg.create_time * 1000).toISOString().replace('T', ' ').slice(0, 19) + " UTC" : "Unknown Time";
             
-            // Check code in metadata
             let code = "";
             if (msg.metadata && msg.metadata.aggregate_result && msg.metadata.aggregate_result.code) {
                 code = msg.metadata.aggregate_result.code.trim();
             }
 
-            // Body text
             let body = "";
             const content = msg.content;
             if (content) {
@@ -355,12 +420,11 @@
                 else body = cleanTags(formatted);
             }
 
-            // Skip empty intermediate turns (e.g. empty search triggers or thought buffers)
             if (!body && !code) continue;
 
             let header = `### 💬 ${role.toUpperCase()}`;
-            if (role === "user") header = "### 👤 User";
-            else if (role === "assistant") header = `### 🤖 Assistant (${(msg.metadata && msg.metadata.model_slug) || model})`;
+            if (role === "user") header = "## Prompt:\n### 👤 User";
+            else if (role === "assistant") header = `## Response:\n### 🤖 Assistant (${(msg.metadata && msg.metadata.model_slug) || model})`;
             else if (role === "tool") header = `### 🛠️ Tool: ${(msg.author && msg.author.name) || "Tool"}`;
 
             const turnLines = [header, `*${timeStr}*\n`];
@@ -370,14 +434,10 @@
 
             const turnText = turnLines.join("\n");
 
-            // Deduplication: if previous turn is also assistant and current body is a duplicate or substring
             if (renderedTurns.length > 0 && role === "assistant" && renderedTurns[renderedTurns.length - 1].role === "assistant") {
                 const prevBody = renderedTurns[renderedTurns.length - 1].body;
-                if (body && prevBody.includes(body)) {
-                    continue; // Skip redundant partial suffix
-                }
+                if (body && prevBody.includes(body)) continue;
                 if (prevBody && body.includes(prevBody)) {
-                    // Current is the full response; replace the partial predecessor
                     renderedTurns[renderedTurns.length - 1] = { role, body, text: turnText };
                     continue;
                 }
@@ -393,7 +453,7 @@
         return lines.join("\n");
     }
 
-    // Helper: Trigger browser file download
+    // Trigger browser file download
     function downloadBlob(content, filename, type = "application/json") {
         const blob = new Blob([content], { type });
         const a = document.createElement('a');
@@ -405,26 +465,30 @@
         URL.revokeObjectURL(a.href);
     }
 
-    // Core Execution Handler
-    async function runExport(isTestBatch) {
+    // Core Export Engine
+    async function runExport(mode) {
+        document.getElementById('btn-incremental-sync').disabled = true;
         document.getElementById('btn-test-batch').disabled = true;
         document.getElementById('btn-full-export').disabled = true;
         progressContainer.style.display = "block";
 
         const targetStrategy = document.querySelector('input[name="export-target"]:checked').value;
-        const maxChats = isTestBatch ? 5 : null;
+        const maxChats = mode === 'test' ? 5 : null;
+        const sinceTs = mode === 'incremental' ? BASELINE_TIMESTAMP : null;
+        const sinceId = mode === 'incremental' ? BASELINE_CHAT_ID : null;
 
         let dirHandle = null;
         if (targetStrategy === "folder") {
             try {
-                log("Prompting for Obsidian Vault folder...", "#89b4fa");
+                log("Select your Destination Folder (Desktop or Obsidian Vault)...", "#89b4fa");
                 dirHandle = await window.showDirectoryPicker({
                     id: "obsidian-chatgpt-export",
                     mode: "readwrite"
                 });
-                log(`Selected folder: ${dirHandle.name}`, "#a6e3a1");
+                log(`Target Folder Selected: ${dirHandle.name}`, "#a6e3a1");
             } catch (e) {
-                log("Folder selection cancelled or failed. Aborting.", "#f38ba8");
+                log("Folder selection cancelled.", "#f38ba8");
+                document.getElementById('btn-incremental-sync').disabled = false;
                 document.getElementById('btn-test-batch').disabled = false;
                 document.getElementById('btn-full-export').disabled = false;
                 return;
@@ -432,14 +496,18 @@
         }
 
         try {
-            // 1. Fetch metadata list
-            const summaries = await fetchAllConversationMetadata(50, maxChats);
+            const summaries = await fetchConversationMetadata(50, maxChats, sinceTs, sinceId);
             const total = summaries.length;
-            log(`Starting extraction of ${total} conversation details...`, "#89b4fa");
+            if (total === 0) {
+                log("✨ Zero new conversations since last export! All caught up.", "#a6e3a1");
+                alert("All conversations are up to date! Zero new or modified chats since last export.");
+                return;
+            }
+
+            log(`Starting download of ${total} conversation message trees...`, "#89b4fa");
 
             const fullConversations = [];
             let exportedCount = 0;
-            let skippedCount = 0;
             let failedCount = 0;
             const exportedFilenames = new Set();
 
@@ -450,20 +518,23 @@
                 progressPct.textContent = `${pct}%`;
                 progressStatus.textContent = `[${i + 1}/${total}] ${item.title || "Chat"}`;
 
-                log(`[${i + 1}/${total}] Fetching: "${item.title}"...`);
+                log(`[${i + 1}/${total}] Downloading: "${item.title}"...`);
 
                 try {
                     const detail = await fetchConversationDetail(item.id);
                     fullConversations.push(detail);
 
                     if (targetStrategy === "folder" && dirHandle) {
-                        const md = convertToMarkdown(detail);
+                        const md = convertToMarkdown(detail, i + 1);
                         const baseName = sanitizeFilename(detail.title || "Untitled Conversation");
-                        let fileName = `${baseName}.md`;
+                        
+                        const cDate = detail.create_time ? new Date(detail.create_time * 1000) : new Date();
+                        const dateSlug = `${cDate.getFullYear()}${String(cDate.getMonth() + 1).padStart(2, '0')}${String(cDate.getDate()).padStart(2, '0')}-${String(cDate.getHours()).padStart(2, '0')}${String(cDate.getMinutes()).padStart(2, '0')}`;
+                        
+                        let fileName = `ChatGPT-${baseName}-${dateSlug}.md`;
                         let counter = 1;
-
                         while (exportedFilenames.has(fileName)) {
-                            fileName = `${baseName} (${counter}).md`;
+                            fileName = `ChatGPT-${baseName}-${dateSlug} (${counter}).md`;
                             counter++;
                         }
                         exportedFilenames.add(fileName);
@@ -475,22 +546,21 @@
                         exportedCount++;
                     }
 
-                    // Polite pause to avoid any aggressive rate-limits
-                    await sleep(900);
+                    await sleep(800);
                 } catch (err) {
                     failedCount++;
-                    log(`❌ Error fetching conversation ${item.id}: ${err.message}`, "#f38ba8");
+                    log(`❌ Error on conversation ${item.id}: ${err.message}`, "#f38ba8");
                 }
             }
 
-            // Summary writing
             if (targetStrategy === "folder" && dirHandle) {
+                // Write summary
                 const summaryContent = [
                     "# ChatGPT Obsidian Export Summary",
                     "",
                     `- **Export Time**: ${new Date().toISOString()}`,
-                    `- **Mode**: ${isTestBatch ? 'Test Batch (5 Chats)' : 'Full Export'}`,
-                    `- **Total Evaluated**: ${total}`,
+                    `- **Mode**: ${mode.toUpperCase()}`,
+                    `- **Total In Scope**: ${total}`,
                     `- **Exported**: ${exportedCount}`,
                     `- **Failed**: ${failedCount}`,
                     "",
@@ -505,27 +575,28 @@
                 await sw.close();
 
                 log(`✅ Saved ${exportedCount} Markdown files into '${dirHandle.name}'!`, "#a6e3a1");
-                alert(`Export Complete! ${exportedCount} conversations saved into your selected Obsidian folder.`);
+                alert(`Export Complete! ${exportedCount} conversations saved into ${dirHandle.name}.`);
             } else {
-                // Download raw JSON dump
                 const dumpJson = JSON.stringify(fullConversations, null, 2);
                 const outName = `chatgpt_conversations_dump_${Date.now()}.json`;
                 downloadBlob(dumpJson, outName, "application/json");
-                log(`✅ Downloaded complete JSON dump: ${outName}`, "#a6e3a1");
-                alert(`JSON Dump Downloaded! You can now run:\npython export_to_obsidian.py -i ${outName} -d "C:\\path\\to\\vault"`);
+                log(`✅ Downloaded JSON archive: ${outName}`, "#a6e3a1");
+                alert(`JSON Dump Downloaded! Run:\npython export_to_obsidian.py -i ${outName}`);
             }
 
         } catch (e) {
             log(`❌ Export failed: ${e.message}`, "#f38ba8");
             console.error(e);
         } finally {
+            document.getElementById('btn-incremental-sync').disabled = false;
             document.getElementById('btn-test-batch').disabled = false;
             document.getElementById('btn-full-export').disabled = false;
             progressStatus.textContent = "Finished";
         }
     }
 
-    document.getElementById('btn-test-batch').onclick = () => runExport(true);
-    document.getElementById('btn-full-export').onclick = () => runExport(false);
+    document.getElementById('btn-incremental-sync').onclick = () => runExport('incremental');
+    document.getElementById('btn-test-batch').onclick = () => runExport('test');
+    document.getElementById('btn-full-export').onclick = () => runExport('full');
 
 })();
