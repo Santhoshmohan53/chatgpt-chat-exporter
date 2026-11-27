@@ -423,34 +423,62 @@ def filter_conversations_since(
     conversations: List[Dict[str, Any]],
     since_timestamp: Optional[float] = None,
     since_id: Optional[str] = None,
-    exported_ids: Optional[Set[str]] = None
+    exported_ids: Optional[Set[str]] = None,
+    manifest: Optional[Dict[str, Any]] = None
 ) -> List[Dict[str, Any]]:
     """
-    Filter conversations to only include those created or updated after since_timestamp or since_id.
+    Filter conversations with cross-checking against manifest:
+    - Never skip if live message count > manifest message count.
+    - Never skip if live user message count > manifest user message count.
+    - Never skip if live update timestamp > manifest update timestamp.
+    - Prevents data loss for ongoing multi-turn conversations.
     """
-    if since_timestamp is None and since_id is None and not exported_ids:
+    if since_timestamp is None and since_id is None and not exported_ids and not manifest:
         return conversations
         
     filtered: List[Dict[str, Any]] = []
+    manifest_convs = (manifest.get("conversations") or {}) if manifest else {}
     
     for conv in conversations:
         cid = conv.get("id") or conv.get("conversation_id")
         c_ts = parse_timestamp(conv.get("update_time") or conv.get("create_time"))
         
-        # If matching since_id exactly, it's at or before the cutoff
-        if since_id and cid == since_id:
+        # Calculate live message and user turn counts if tree mapping is available
+        mapping = conv.get("mapping") or {}
+        live_msg_count = 0
+        live_user_msg_count = 0
+        if mapping:
+            for node in mapping.values():
+                msg = node.get("message")
+                if msg and msg.get("content"):
+                    live_msg_count += 1
+                    if msg.get("author", {}).get("role") == "user":
+                        live_user_msg_count += 1
+                        
+        manifest_record = manifest_convs.get(cid)
+        if manifest_record:
+            prev_msg_count = manifest_record.get("message_count") or manifest_record.get("total_messages", 0)
+            prev_user_count = manifest_record.get("user_message_count", 0)
+            prev_ts = parse_timestamp(manifest_record.get("updated") or manifest_record.get("update_time") or manifest_record.get("created"))
+            
+            # Cross-check: If ongoing conversation has new messages or turns, re-export it!
+            if live_msg_count > prev_msg_count or live_user_msg_count > prev_user_count:
+                filtered.append(conv)
+                continue
+                
+            if c_ts is not None and prev_ts is not None and c_ts > prev_ts:
+                filtered.append(conv)
+                continue
+                
+            # If matching exactly and no new messages, skip
             continue
             
-        # Timestamp comparison
-        if since_timestamp is not None:
-            if c_ts is not None and c_ts <= since_timestamp:
-                continue
-                
-        # If conversation already exported and no newer timestamp
+        # If conversation is brand new (not in manifest), export it
         if exported_ids and cid in exported_ids:
-            if c_ts is None or (since_timestamp is not None and c_ts <= since_timestamp):
-                continue
-                
+            if c_ts is not None and since_timestamp is not None and c_ts > since_timestamp:
+                filtered.append(conv)
+            continue
+            
         filtered.append(conv)
         
     return filtered
@@ -595,6 +623,9 @@ def conversation_to_markdown(
         lines.append(turn["text"])
         
     markdown_content = "\n".join(lines)
+    user_msgs = sum(1 for t in rendered_turns if t.get("role") == "user")
+    asst_msgs = sum(1 for t in rendered_turns if t.get("role") == "assistant")
+    approx_tokens = max(1, len(markdown_content) // 4)
     meta = {
         "id": conv_id,
         "title": title,
@@ -605,6 +636,9 @@ def conversation_to_markdown(
         "time": dt_created["time"],
         "slug": dt_created["slug"],
         "message_count": len(rendered_turns),
+        "user_message_count": user_msgs,
+        "assistant_message_count": asst_msgs,
+        "token_count": approx_tokens,
         "model": model_name
     }
     return markdown_content, meta
@@ -905,6 +939,10 @@ def export_conversations(
                 "file": dest_file.name,
                 "updated": meta.get("update_time"),
                 "created": meta.get("create_time"),
+                "message_count": meta.get("message_count", 0),
+                "user_message_count": meta.get("user_message_count", 0),
+                "assistant_message_count": meta.get("assistant_message_count", 0),
+                "token_count": meta.get("token_count", 0),
                 "exported": time.time()
             }
             
@@ -1202,12 +1240,13 @@ def main():
         raw_convs = load_conversations_from_source(input_path)
         print(f"Loaded {len(raw_convs)} conversations from {input_path.name}")
         
-        # Incremental filter
+        # Incremental filter with manifest cross-checking
         conversations = filter_conversations_since(
             conversations=raw_convs,
             since_timestamp=latest_ts,
             since_id=latest_id,
-            exported_ids=exported_ids
+            exported_ids=exported_ids,
+            manifest=manifest
         )
         print(f"Filtered down to {len(conversations)} conversation(s) created or updated after high-water mark.")
         

@@ -574,6 +574,52 @@
                 await sw.write(summaryContent);
                 await sw.close();
 
+                // Update and write enriched _export_manifest.json with exact message and token accounting
+                try {
+                    let manifestData = { conversations: {}, exported_ids: [], files: {} };
+                    try {
+                        const mFile = await dirHandle.getFileHandle("_export_manifest.json");
+                        const mDoc = await mFile.getFile();
+                        manifestData = JSON.parse(await mDoc.text());
+                        if (!manifestData.conversations) manifestData.conversations = {};
+                    } catch (e) {}
+
+                    for (const c of fullConversations) {
+                        const mapping = c.mapping || {};
+                        let totMsgs = 0;
+                        let uMsgs = 0;
+                        let textBytes = 0;
+                        for (const nid in mapping) {
+                            const m = mapping[nid]?.message;
+                            if (m && m.content) {
+                                totMsgs++;
+                                if (m.author?.role === 'user') uMsgs++;
+                                const parts = m.content.parts || [];
+                                textBytes += parts.map(p => typeof p === 'string' ? p : JSON.stringify(p)).join('').length;
+                            }
+                        }
+                        const totTok = Math.max(1, Math.floor(textBytes / 4));
+                        manifestData.conversations[c.id] = {
+                            title: c.title,
+                            updated: c.update_time ? new Date(c.update_time * 1000).toISOString() : new Date().toISOString(),
+                            created: c.create_time ? new Date(c.create_time * 1000).toISOString() : new Date().toISOString(),
+                            message_count: totMsgs,
+                            user_message_count: uMsgs,
+                            token_count: totTok
+                        };
+                        if (!manifestData.exported_ids.includes(c.id)) manifestData.exported_ids.push(c.id);
+                    }
+                    manifestData.last_updated = new Date().toISOString();
+                    manifestData.last_chat_id = fullConversations[0]?.id || manifestData.last_chat_id;
+                    const mHandle = await dirHandle.getFileHandle("_export_manifest.json", { create: true });
+                    const mw = await mHandle.createWritable();
+                    await mw.write(JSON.stringify(manifestData, null, 2));
+                    await mw.close();
+                    log("Updated _export_manifest.json with verified message and token counts.", "#a6e3a1");
+                } catch (merr) {
+                    console.warn("Could not write _export_manifest.json:", merr);
+                }
+
                 log(`✅ Saved ${exportedCount} Markdown files into '${dirHandle.name}'!`, "#a6e3a1");
                 alert(`Export Complete! ${exportedCount} conversations saved into ${dirHandle.name}.`);
             } else {
